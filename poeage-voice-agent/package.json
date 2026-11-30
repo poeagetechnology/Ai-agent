@@ -1,0 +1,53 @@
+{
+  "name": "poeage-ai-voice-agent",
+  "version": "1.0.0",
+  "description": "Poeage AI Voice Agent - real-time bilingual (Tamil/English) voice assistant by Poeage Technology Private Limited",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:emulated": "vite --mode emulator",
+    "dev:emulated:openai": "vite --mode emulator-openai",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "eslint src functions/src functions/index.js tests",
+    "test": "vitest run",
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-poeage \"vitest run --config vitest.rules.config.js\"",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "emulators": "firebase emulators:start --project demo-poeage",
+    "emulators:persist": "firebase emulators:start --project demo-poeage --import=.emulator-data --export-on-exit",
+    "functions:install": "npm --prefix functions install",
+    "deploy": "npm run build && firebase deploy",
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes,storage",
+    "deploy:free": "npm run build && firebase deploy --only firestore,hosting",
+    "emulators:free": "firebase emulators:start --only auth,firestore,storage --project demo-poeage",
+    "deploy:functions": "firebase deploy --only functions",
+    "deploy:hosting": "npm run build && firebase deploy --only hosting",
+    "validate": "npm run lint && npm run test && npm run build && npm --prefix functions test"
+  },
+  "dependencies": {
+    "firebase": "^13.4.0",
+    "lucide-react": "^1.84.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/react": "^16.3.3",
+    "@vitejs/plugin-react": "^6.3.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "firebase-tools": "^15.37.0",
+    "globals": "^16.0.0",
+    "jsdom": "^31.0.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

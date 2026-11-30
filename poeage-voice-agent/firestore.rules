@@ -1,0 +1,250 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Admins are either users with the `admin` custom claim (set by Cloud Functions) or users listed in
+    // /admins/{uid}. The latter works on the free Spark plan, where no Cloud Functions exist.
+    function isAdmin() {
+      return signedIn()
+        && (request.auth.token.get('admin', false) == true
+            || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function userNotDisabled() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) != true;
+    }
+
+    function isString(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    function isCount(value, maxValue) {
+      return value is number && value >= 0 && value <= maxValue;
+    }
+
+    function conversationData(conversationId) {
+      return get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+    }
+
+    // Conversations created by the browser in the free (Gemini + browser speech) mode.
+    // Conversations from the OpenAI mode have no `engine` field and stay server-controlled.
+    function isFreeConversation(data) {
+      return data.get('engine', 'openai') == 'free';
+    }
+
+    function validAgent(data) {
+      return data.keys().hasOnly([
+          'name', 'description', 'instructions', 'personality', 'greeting', 'voice',
+          'language', 'enabled', 'accent', 'avatarUrl', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll(['name', 'instructions', 'voice', 'language', 'enabled', 'ownerId', 'createdAt', 'updatedAt'])
+        && isString(data.name, 1, 60)
+        && (!('description' in data) || isString(data.description, 0, 240))
+        && isString(data.instructions, 1, 4000)
+        && (!('personality' in data) || isString(data.personality, 0, 600))
+        && (!('greeting' in data) || isString(data.greeting, 0, 400))
+        && data.voice in ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar']
+        && data.language in ['auto', 'en', 'ta']
+        && data.enabled is bool
+        && (!('accent' in data) || data.accent in ['blue', 'cyan', 'indigo', 'violet', 'emerald', 'amber'])
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validFreeConversation(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'ownerEmail', 'agentId', 'agentName', 'mode', 'engine', 'language', 'voice', 'model',
+          'title', 'status', 'startedAt', 'endedAt', 'durationSeconds', 'messageCount', 'inputTokens',
+          'outputTokens', 'lastMessagePreview', 'createdAt', 'updatedAt'
+        ])
+        && data.engine == 'free'
+        && data.mode in ['voice', 'text']
+        && data.status in ['active', 'open', 'ended']
+        && isString(data.title, 1, 120)
+        && isString(data.agentId, 1, 128)
+        && isString(data.agentName, 1, 60)
+        && data.durationSeconds == 0
+        && data.messageCount == 0
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    // ---------- admins (Spark-plan admin list; managed from the console or by existing admins) ----------
+    match /admins/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, delete: if isAdmin() && !isOwner(uid);
+      allow update: if false;
+    }
+
+    // ---------- users ----------
+    // Profiles are created by the initializeUser Cloud Function (OpenAI mode) or by the browser
+    // (free mode). Clients can never self-assign a role or clear a disabled flag.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+            'uid', 'email', 'emailVerified', 'displayName', 'photoURL', 'role', 'disabled', 'provider',
+            'preferences', 'createdAt', 'updatedAt', 'lastLoginAt'
+          ])
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'user'
+        && request.resource.data.disabled == false
+        && isString(request.resource.data.displayName, 1, 80)
+        && (request.resource.data.email == null || isString(request.resource.data.email, 3, 320))
+        && request.resource.data.preferences is map
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if (isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['displayName', 'photoURL', 'preferences', 'updatedAt', 'lastLoginAt'])
+          && isString(request.resource.data.displayName, 1, 80)
+          && (request.resource.data.photoURL == null
+              || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 600))
+          && request.resource.data.preferences is map
+          && request.resource.data.updatedAt == request.time)
+        || (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled', 'role', 'updatedAt'])
+          && request.resource.data.role in ['user', 'admin']
+          && request.resource.data.disabled is bool);
+
+      allow delete: if isOwner(uid);
+    }
+
+    // ---------- agents ----------
+    // ownerId == null  -> system agent (managed by admins, visible to everyone)
+    // ownerId == uid   -> private agent of that user
+    match /agents/{agentId} {
+      allow read: if signedIn()
+        && (resource.data.ownerId == null || resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if validAgent(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && ((isOwner(request.resource.data.ownerId) && userNotDisabled())
+            || (isAdmin() && request.resource.data.ownerId == null));
+
+      allow update: if validAgent(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (isOwner(resource.data.ownerId) || isAdmin());
+
+      allow delete: if isOwner(resource.data.ownerId) || isAdmin();
+    }
+
+    // ---------- conversations ----------
+    match /conversations/{conversationId} {
+      allow read: if isOwner(resource.data.ownerId) || isAdmin();
+
+      // OpenAI mode: created and finalised only by Cloud Functions so usage figures are trustworthy.
+      // Free mode: created and finalised by the owner's browser.
+      allow create: if isOwner(request.resource.data.ownerId)
+        && userNotDisabled()
+        && validFreeConversation(request.resource.data);
+
+      allow update: if isOwner(resource.data.ownerId)
+        && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title'])
+              && isString(request.resource.data.title, 1, 120))
+            || (isFreeConversation(resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'title', 'status', 'endedAt', 'durationSeconds', 'messageCount', 'inputTokens',
+                  'outputTokens', 'lastMessagePreview', 'updatedAt'
+                ])
+              && request.resource.data.status in ['active', 'open', 'ended']
+              && isString(request.resource.data.title, 1, 120)
+              && isCount(request.resource.data.durationSeconds, 86400)
+              && isCount(request.resource.data.messageCount, 100000)
+              && isCount(request.resource.data.inputTokens, 100000000)
+              && isCount(request.resource.data.outputTokens, 100000000)));
+
+      allow delete: if isOwner(resource.data.ownerId) && isFreeConversation(resource.data);
+
+      match /messages/{messageId} {
+        allow read: if isAdmin() || isOwner(conversationData(conversationId).ownerId);
+
+        // OpenAI mode voice transcripts: written by the owner's browser while the session is active.
+        // Free mode: the owner's browser writes every message of its own free conversations.
+        allow create: if isOwner(conversationData(conversationId).ownerId)
+          && request.resource.data.keys().hasOnly(['role', 'text', 'source', 'seq', 'ownerId', 'createdAt'])
+          && request.resource.data.role in ['user', 'assistant']
+          && isString(request.resource.data.text, 1, 8000)
+          && request.resource.data.seq is number
+          && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && ((conversationData(conversationId).status == 'active'
+                && conversationData(conversationId).mode == 'voice'
+                && request.resource.data.source == 'voice')
+              || (isFreeConversation(conversationData(conversationId))
+                && userNotDisabled()
+                && request.resource.data.source in ['voice', 'text']));
+
+        allow update: if false;
+        allow delete: if isOwner(conversationData(conversationId).ownerId)
+          && isFreeConversation(conversationData(conversationId));
+      }
+    }
+
+    // ---------- usage analytics ----------
+    // usageDaily is written only by Cloud Functions (it backs the OpenAI quotas).
+    match /usageDaily/{docId} {
+      allow read: if isOwner(resource.data.uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Free-mode usage is reported by the browser. It never feeds any quota, only dashboards.
+    match /freeUsageDaily/{docId} {
+      allow read: if isOwner(resource.data.uid) || isAdmin();
+      allow create, update: if isOwner(request.resource.data.uid)
+        && docId == request.auth.uid + '_' + request.resource.data.date
+        && request.resource.data.keys().hasOnly([
+            'uid', 'date', 'voiceSeconds', 'voiceSessions', 'textMessages', 'inputTokens', 'outputTokens',
+            'conversations', 'updatedAt'
+          ])
+        && isString(request.resource.data.date, 10, 10)
+        && isCount(request.resource.data.get('voiceSeconds', 0), 86400)
+        && isCount(request.resource.data.get('voiceSessions', 0), 10000)
+        && isCount(request.resource.data.get('textMessages', 0), 100000)
+        && isCount(request.resource.data.get('inputTokens', 0), 100000000)
+        && isCount(request.resource.data.get('outputTokens', 0), 100000000)
+        && isCount(request.resource.data.get('conversations', 0), 100000)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(resource.data.uid);
+    }
+
+    match /statsDaily/{day} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /stats/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['actorUid', 'action', 'targetUid', 'details', 'createdAt'])
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

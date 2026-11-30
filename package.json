@@ -1,39 +1,26 @@
 {
-  "name": "aiagent",
+  "name": "poeage-voice-ai",
   "version": "0.1.0",
   "private": true,
-  "dependencies": {
-    "@testing-library/dom": "^10.4.2",
-    "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^13.5.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-scripts": "5.0.1",
-    "web-vitals": "^2.1.4"
-  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "start": "react-scripts start",
-    "build": "react-scripts build",
-    "test": "react-scripts test",
-    "eject": "react-scripts eject"
+    "start": "npm run dev",
+    "dev": "concurrently -k -n web,api,voice \"npm run start --workspace @poeage/web\" \"npm run dev --workspace @poeage/api\" \"npm run dev --workspace @poeage/voice-gateway\"",
+    "start:web": "npm run start --workspace @poeage/web",
+    "build": "npm run build --workspace @poeage/web",
+    "test": "npm run test --workspace @poeage/web -- --watchAll=false && npm run test --workspace @poeage/api && npm run test --workspace @poeage/voice-gateway",
+    "postinstall": "npm run db:generate",
+    "db:up": "docker compose -f infrastructure/docker/compose.yaml up -d postgres",
+    "db:down": "docker compose -f infrastructure/docker/compose.yaml down",
+    "db:generate": "prisma generate --schema database/prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema database/prisma/schema.prisma"
   },
-  "eslintConfig": {
-    "extends": [
-      "react-app",
-      "react-app/jest"
-    ]
-  },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "prisma": "^6.19.3",
+    "typescript": "^5.1.6"
   }
 }

@@ -1,0 +1,58 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CallDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum CallStatus {
+  QUEUED
+  RINGING
+  IN_PROGRESS
+  HANDOFF_REQUESTED
+  COMPLETED
+  NO_ANSWER
+  BUSY
+  FAILED
+}
+
+model Lead {
+  id                 String   @id @default(cuid())
+  name               String?
+  company            String?
+  phone              String   @unique
+  need               String?
+  timeline           String?
+  callbackPreference String?
+  consentAt          DateTime?
+  consentSource      String?
+  optedOutAt         DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  calls              Call[]
+}
+
+model Call {
+  id                 String        @id @default(cuid())
+  leadId             String?
+  providerSid        String?       @unique
+  direction          CallDirection
+  status             CallStatus    @default(QUEUED)
+  language           String?
+  errorMessage       String?
+  startedAt          DateTime?
+  endedAt            DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  lead               Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([status, createdAt])
+}

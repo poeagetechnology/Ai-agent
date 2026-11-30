@@ -1,0 +1,74 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', 'Noto Sans Tamil', ui-sans-serif, system-ui, sans-serif;
+
+  --color-navy-950: #040915;
+  --color-navy-900: #070f22;
+  --color-navy-850: #0a1530;
+  --color-navy-800: #0d1b3d;
+  --color-navy-700: #14264f;
+  --color-navy-600: #1d3566;
+  --color-navy-500: #2b4a85;
+
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-cyan-glow: #22d3ee;
+
+  --animate-pulse-ring: pulse-ring 2.4s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-fade-in: fade-in 0.25s ease-out both;
+
+  @keyframes pulse-ring {
+    0% { transform: scale(0.9); opacity: 0.55; }
+    80%, 100% { transform: scale(1.7); opacity: 0; }
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-navy-950 text-slate-200 font-sans antialiased;
+    background-image:
+      radial-gradient(1200px 600px at 85% -10%, rgb(37 99 235 / 0.16), transparent 60%),
+      radial-gradient(900px 500px at -10% 10%, rgb(34 211 238 / 0.07), transparent 55%);
+    background-attachment: fixed;
+  }
+  ::selection { background: rgb(59 130 246 / 0.4); }
+  * { scrollbar-width: thin; scrollbar-color: #1d3566 transparent; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-brand-400; }
+}
+
+@layer components {
+  .glass {
+    @apply border border-white/[0.07] bg-navy-850/70 backdrop-blur-xl;
+  }
+  .card {
+    @apply rounded-2xl border border-white/[0.07] bg-navy-850/80 shadow-[0_10px_40px_-20px_rgb(0_0_0/0.8)];
+  }
+  .input {
+    @apply w-full rounded-xl border border-white/10 bg-navy-900/80 px-3.5 py-2.5 text-sm text-slate-100
+      placeholder:text-slate-500 transition focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30
+      disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400;
+  }
+}
+
+.safe-bottom { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+.tamil { font-family: 'Noto Sans Tamil', 'Inter', sans-serif; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

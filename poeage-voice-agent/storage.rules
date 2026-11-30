@@ -1,0 +1,30 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    function canManage(uid) {
+      return signedIn() && (request.auth.uid == uid || isAdmin());
+    }
+
+    // Profile and agent avatars, namespaced by the owning user.
+    match /avatars/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow create, update: if canManage(uid)
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif)');
+      allow delete: if canManage(uid);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
