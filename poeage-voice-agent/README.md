@@ -51,11 +51,12 @@ Notes on free mode:
 ### Deploy for free
 
 ```bash
-cp .env.example .env.production      # fill in the Firebase web app values, keep VITE_ENABLE_OPENAI=false
 npx firebase login
-npx firebase use --add               # pick your project (also edit .firebaserc)
 npm run deploy:free                  # builds, deploys Firestore rules/indexes and Hosting (no Functions)
 ```
+
+The app and the CLI use the `poeage-ai-agent` Firebase project by default (`src/config/firebase.js`, `.firebaserc`). To use
+another project, set all `VITE_FIREBASE_*` values and run `npx firebase use --add`.
 
 Enable **Authentication** (Email/Password and Google) and **Firestore** in the console first. Add your hosting domain to
 Authentication -> Settings -> Authorized domains.
@@ -179,7 +180,7 @@ Voice needs a microphone and a secure origin (`localhost` is fine). The emulated
 
 | Variable | Purpose |
 | --- | --- |
-| `VITE_FIREBASE_*` | Firebase web app config (public identifiers, not secrets) |
+| `VITE_FIREBASE_*` | Firebase web app config (public identifiers, not secrets). Defaults to the `poeage-ai-agent` project |
 | `VITE_FUNCTIONS_REGION` | Must match `FUNCTIONS_REGION` (default `us-central1`) |
 | `VITE_DAILY_VOICE_LIMIT_MINUTES`, `VITE_USAGE_TIMEZONE` | Display only; the server enforces limits |
 | `VITE_USE_EMULATORS` | `true` to use local emulators (set by `dev:emulated`) |
@@ -266,7 +267,7 @@ text chat can be tried without a Gemini key: run `node tests/e2e/fake-gemini.mjs
 | "free Gemini quota is used up" | Free-tier rate limit; wait a minute (daily limits reset at midnight Pacific time) |
 | "Speech recognition keeps failing" | Chrome/Edge need internet for recognition; check the connection and use HTTPS or localhost |
 | Replies are not spoken in Tamil | No Tamil voice installed on the device; install one in system speech settings, then pick it in Settings |
-| "Firebase is not configured" screen | `.env.local` is missing or incomplete |
+| "Firebase is not configured" screen | Only some `VITE_FIREBASE_*` values are set; set all of them or none |
 | "Microphone access was blocked" | Allow the microphone in the browser address bar and retry |
 | "The AI service is not configured correctly" | `OPENAI_API_KEY` secret missing/invalid or the project lacks Realtime access |
 | "You have used today's voice allowance" | Daily limit reached; raise `DAILY_VOICE_LIMIT_MINUTES` or wait for the day rollover |
