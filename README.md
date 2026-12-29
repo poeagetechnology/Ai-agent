@@ -2,6 +2,8 @@
 
 English/Tamil lead qualification phone agent using Exotel AgentStream and OpenAI Realtime. The web console, protected call API, voice gateway, and PostgreSQL lead/call store are separate workspaces.
 
+The browser-based voice assistant in [poeage-voice-agent](poeage-voice-agent/README.md) is a separate Firebase app with its own setup.
+
 ## Local development
 
 Requires Node.js 20+ and Docker Compose.
@@ -25,6 +27,12 @@ Requires Node.js 20+ and Docker Compose.
 The web console is at `http://localhost:3000`, the API at `http://localhost:3001`, and the voice gateway at `http://localhost:3002/health`. Enter the local admin token in the console.
 
 `npm run build` builds the web app. `npm test` runs the web, API, and voice-gateway test suites.
+
+`npm run test:integration` runs complete simulated calls through the real API, voice gateway, and PostgreSQL, with local stand-ins for Exotel and OpenAI. Point `TEST_DATABASE_URL` at a separate, migrated database, because the test empties its lead and call tables.
+
+## Deployment
+
+`npm run deploy` runs everything on one server with automatic HTTPS. See the [deployment guide](docs/deployment/README.md).
 
 ## Provider setup
 

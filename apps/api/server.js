@@ -4,12 +4,15 @@ require("dotenv").config({ path: path.resolve(__dirname, "../../.env") });
 const crypto = require("node:crypto");
 const express = require("express");
 const { PrismaClient } = require("@prisma/client");
-const { isIndianPhone, normalizeOptionalText } = require("./lib/validation");
+const { isIndianPhone, toIndianE164, normalizeOptionalText } = require("./lib/validation");
 
 const app = express();
 const prisma = new PrismaClient();
 const port = Number(process.env.API_PORT || 3001);
 const activeStatuses = ["QUEUED", "RINGING", "IN_PROGRESS"];
+const finalStatuses = ["COMPLETED", "NO_ANSWER", "BUSY", "FAILED"];
+// A call with no update for this long lost its final event and must not block new calls.
+const STALE_CALL_MS = 2 * 60 * 60 * 1000;
 let outboundCallPending = false;
 
 app.disable("x-powered-by");
@@ -200,6 +203,10 @@ app.post("/api/leads/:id/call", requireAdmin, async (req, res, next) => {
     if (!lead.consentAt || lead.optedOutAt) {
       return res.status(403).json({ error: "This lead does not have current outbound consent." });
     }
+    await prisma.call.updateMany({
+      where: { status: { in: activeStatuses }, updatedAt: { lt: new Date(Date.now() - STALE_CALL_MS) } },
+      data: { status: "FAILED", errorMessage: "No final call status was received.", endedAt: new Date() }
+    });
     const activeCount = await prisma.call.count({ where: { status: { in: activeStatuses } } });
     if (activeCount > 0) {
       return res.status(409).json({ error: "Another call is still active. Wait for it to finish first." });
@@ -228,7 +235,8 @@ app.post("/api/leads/:id/call", requireAdmin, async (req, res, next) => {
       From: lead.phone,
       CallerId: process.env.EXOTEL_CALLER_ID,
       Url: process.env.EXOTEL_FLOW_URL,
-      StatusCallback: callback.toString()
+      StatusCallback: callback.toString(),
+      StatusCallbackContentType: "application/json"
     });
     form.append("StatusCallbackEvents[]", "terminal");
 
@@ -298,10 +306,17 @@ app.post("/api/exotel/status", async (req, res, next) => {
       return res.status(400).json({ error: "Callback is missing a recognized call ID or status." });
     }
     const data = { status };
-    if (["COMPLETED", "NO_ANSWER", "BUSY", "FAILED"].includes(status)) {
+    if (finalStatuses.includes(status)) {
       data.endedAt = new Date();
     }
-    await prisma.call.update({ where: { providerSid: sid }, data });
+    const call = await prisma.call.findUnique({ where: { providerSid: sid } });
+    if (!call) {
+      return res.status(404).json({ error: "Record not found." });
+    }
+    // A late progress event must not reopen a finished call.
+    if (finalStatuses.includes(status) || !finalStatuses.includes(call.status)) {
+      await prisma.call.update({ where: { id: call.id }, data });
+    }
     return res.sendStatus(204);
   } catch (error) {
     return next(error);
@@ -332,10 +347,11 @@ app.post("/internal/calls/start", requireService, async (req, res, next) => {
       return res.status(404).json({ error: "Outbound call record is not ready for this provider call." });
     }
 
-    const lead = isIndianPhone(from)
+    const phone = toIndianE164(from);
+    const lead = phone
       ? await prisma.lead.upsert({
-          where: { phone: from },
-          create: { phone: from },
+          where: { phone },
+          create: { phone },
           update: {}
         })
       : null;
@@ -374,7 +390,9 @@ app.patch("/internal/calls/:id/lead", requireService, async (req, res, next) => 
       ["timeline", timeline, 160],
       ["callbackPreference", callbackPreference, 160]
     ]) {
-      if (value !== undefined) update[field] = assertText(value, field, maxLength);
+      // The agent sends null for details it has not learned; keep what is already saved.
+      const text = assertText(value, field, maxLength);
+      if (text !== null) update[field] = text;
     }
     if (callbackConsent === true) {
       update.consentAt = new Date();
@@ -432,6 +450,11 @@ app.post("/internal/calls/:id/finish", requireService, async (req, res, next) =>
   }
 });
 
+// In production the API also serves the built web console from the same origin.
+if (process.env.WEB_BUILD_DIR) {
+  app.use(express.static(path.resolve(process.env.WEB_BUILD_DIR)));
+}
+
 app.use((error, _req, res, _next) => {
   if (res.headersSent) return;
   if (error.status) {
@@ -447,16 +470,16 @@ app.use((error, _req, res, _next) => {
   return res.status(500).json({ error: "The request could not be completed." });
 });
 
-const server = app.listen(port, "0.0.0.0", () => {
-  console.log(`API listening on port ${port}`);
-});
-
-async function shutdown() {
-  server.close();
-  await prisma.$disconnect();
+if (require.main === module) {
+  const server = app.listen(port, "0.0.0.0", () => {
+    console.log(`API listening on port ${port}`);
+  });
+  const shutdown = async () => {
+    server.close();
+    await prisma.$disconnect();
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
-
-module.exports = { app, normalizeProviderStatus };
+module.exports = { app, prisma, normalizeProviderStatus };

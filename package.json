@@ -13,10 +13,13 @@
     "build": "npm run build --workspace @poeage/web",
     "test": "npm run test --workspace @poeage/web -- --watchAll=false && npm run test --workspace @poeage/api && npm run test --workspace @poeage/voice-gateway",
     "postinstall": "npm run db:generate",
-    "db:up": "docker compose -f infrastructure/docker/compose.yaml up -d postgres",
-    "db:down": "docker compose -f infrastructure/docker/compose.yaml down",
+    "test:integration": "node --test tests/integration/*.test.js",
+    "db:up": "docker compose --env-file .env -f infrastructure/docker/compose.yaml up -d postgres",
+    "db:down": "docker compose --env-file .env -f infrastructure/docker/compose.yaml down",
     "db:generate": "prisma generate --schema database/prisma/schema.prisma",
-    "db:migrate": "prisma migrate dev --schema database/prisma/schema.prisma"
+    "db:migrate": "prisma migrate dev --schema database/prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema database/prisma/schema.prisma",
+    "deploy": "docker compose --env-file .env -f infrastructure/docker/compose.production.yaml up -d --build"
   },
   "devDependencies": {
     "concurrently": "^10.0.7",

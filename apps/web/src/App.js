@@ -54,6 +54,15 @@ function App() {
       .catch(() => setSetup(null));
   }, []);
 
+  // Call status and captured details arrive from the phone agent, so keep the list current.
+  useEffect(() => {
+    if (!connected) return undefined;
+    const timer = setInterval(() => {
+      refreshLeads().catch(() => {});
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [connected, refreshLeads]);
+
   function updateLead(event) {
     const { name, value } = event.target;
     setLead((current) => ({ ...current, [name]: value }));
@@ -314,8 +323,10 @@ function App() {
                           {blocked ? 'Opted out' : item.consentAt ? 'Opted in' : 'Inbound'}
                         </span>
                       </div>
-                      <p className="lead-company">{item.company || item.phone}</p>
+                      <p className="lead-company">{item.company ? `${item.company} · ${item.phone}` : item.phone}</p>
                       <p className="lead-need">{item.need || 'Need not captured yet'}</p>
+                      {item.timeline && <p className="lead-need">Timeline: {item.timeline}</p>}
+                      {item.callbackPreference && <p className="lead-need">Callback: {item.callbackPreference}</p>}
                       <p className="lead-updated">{formatDate(lastCall?.createdAt)}</p>
                     </div>
                     <div className="lead-actions">

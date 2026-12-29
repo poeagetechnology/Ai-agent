@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/build
+**/dist
+.env
+.env.*
+**/.env
+**/.env.*
+poeage-voice-agent

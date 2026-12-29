@@ -7,6 +7,16 @@ on:
 jobs:
   web:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: poeage_test
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,3 +28,25 @@ jobs:
       - run: npm test
         env:
           CI: true
+      - run: npm run db:deploy
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/poeage_test
+      - run: npm run test:integration
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/poeage_test
+
+  browser-voice-app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: poeage-voice-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: poeage-voice-agent/**/package-lock.json
+      - run: npm ci
+      - run: npm --prefix functions ci
+      - run: npm run validate

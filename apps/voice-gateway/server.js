@@ -53,13 +53,13 @@ server.on("upgrade", (req, socket, head) => {
   });
 });
 
-async function internalRequest(route, body) {
+async function internalRequest(route, body, method = "POST") {
   if (!process.env.SERVICE_TOKEN) {
     throw new Error("SERVICE_TOKEN is not configured.");
   }
   const baseUrl = process.env.API_INTERNAL_URL || `http://127.0.0.1:${process.env.API_PORT || 3001}`;
   const response = await fetch(new URL(route, baseUrl), {
-    method: "POST",
+    method,
     headers: {
       Authorization: `Bearer ${process.env.SERVICE_TOKEN}`,
       "Content-Type": "application/json"
@@ -133,6 +133,11 @@ function startSession(exotel, requestUrl) {
     pendingAudio: [],
     handoffRequested: false,
     finishing: false,
+    failed: false,
+    startPromise: null,
+    responseActive: false,
+    responseQueued: false,
+    playback: null,
     markTimer: null
   };
   const audioSender = createExotelAudioSender((message) => {
@@ -142,7 +147,7 @@ function startSession(exotel, requestUrl) {
 
   const model = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime-2.1";
   const realtime = new WebSocket(
-    `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`,
+    `${process.env.OPENAI_REALTIME_URL || "wss://api.openai.com/v1/realtime"}?model=${encodeURIComponent(model)}`,
     {
       headers: {
         Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
@@ -156,9 +161,43 @@ function startSession(exotel, requestUrl) {
   );
   let sessionConfigured = false;
 
+  // Only one response may be in progress, so wait for the current one to end.
+  function requestResponse() {
+    if (state.responseActive) {
+      state.responseQueued = true;
+      return;
+    }
+    state.responseActive = true;
+    sendJson(realtime, { type: "response.create" });
+  }
+
+  function failCall(code, reason) {
+    state.failed = true;
+    if (exotel.readyState === WebSocket.OPEN) exotel.close(code, reason);
+  }
+
+  // Tell the model how much of its reply the caller heard before interrupting.
+  function truncatePlayback() {
+    const playback = state.playback;
+    state.playback = null;
+    if (!playback) return;
+    const sentMs = Math.floor(playback.bytes / (EXOTEL_RATE * 2 / 1000));
+    const elapsedMs = Date.now() - playback.startedAt;
+    if (elapsedMs >= sentMs) return;
+    sendJson(realtime, {
+      type: "conversation.item.truncate",
+      item_id: playback.itemId,
+      content_index: playback.contentIndex,
+      audio_end_ms: elapsedMs
+    });
+  }
+
   async function finish(status) {
-    if (state.finishing || !state.callId) return;
+    if (state.finishing) return;
     state.finishing = true;
+    // The caller can hang up while the call record is still being created.
+    await state.startPromise?.catch(() => {});
+    if (!state.callId) return;
     clearTimeout(state.markTimer);
     if (state.handoffRequested) return;
     try {
@@ -245,7 +284,7 @@ function startSession(exotel, requestUrl) {
         timeline: args.timeline,
         callbackPreference: args.callbackPreference,
         callbackConsent: args.callbackConsent === true
-      });
+      }, "PATCH");
       return { saved: true };
     }
     if (name === "record_opt_out") {
@@ -276,27 +315,43 @@ function startSession(exotel, requestUrl) {
       return;
     }
     if (event.type === "session.updated") {
+      if (state.realtimeReady) return;
       state.realtimeReady = true;
       for (const payload of state.pendingAudio.splice(0)) {
         sendJson(realtime, payload);
       }
-      sendJson(realtime, { type: "response.create" });
+      requestResponse();
       return;
     }
     if (event.type === "error") {
       console.error("OpenAI Realtime error:", event.error?.message || "unknown provider error");
-      if (exotel.readyState === WebSocket.OPEN) exotel.close(1011, "voice service error");
+      // Errors about a single event leave the session usable; a failed setup does not.
+      if (!state.realtimeReady) failCall(1011, "voice service error");
+      return;
+    }
+    if (event.type === "response.created") {
+      state.responseActive = true;
       return;
     }
     if (event.type === "input_audio_buffer.speech_started") {
+      // Voice activity detection cancels the model's response; stop local playback too.
       audioSender.reset();
       sendJson(exotel, { event: "clear", stream_sid: state.streamSid });
-      sendJson(realtime, { type: "response.cancel" });
+      truncatePlayback();
       return;
     }
     if (event.type === "response.output_audio.delta" && typeof event.delta === "string") {
       try {
         audioSender.append(event.delta);
+        if (state.playback?.itemId !== event.item_id) {
+          state.playback = {
+            itemId: event.item_id,
+            contentIndex: event.content_index || 0,
+            startedAt: Date.now(),
+            bytes: 0
+          };
+        }
+        state.playback.bytes += Buffer.byteLength(event.delta, "base64");
       } catch (error) {
         console.error("Invalid audio delta:", error.message);
       }
@@ -306,26 +361,44 @@ function startSession(exotel, requestUrl) {
       audioSender.flush();
       return;
     }
-    if (event.type === "response.function_call_arguments.done") {
-      let output;
-      try {
-        output = await executeTool(event);
-      } catch (error) {
-        console.error("Agent tool failed:", error.message);
-        output = { error: "The requested action could not be completed." };
-      }
-      sendJson(realtime, {
-        type: "conversation.item.create",
-        item: {
-          type: "function_call_output",
-          call_id: event.call_id,
-          output: JSON.stringify(output)
+    if (event.type === "response.done") {
+      await onResponseDone(event.response || {});
+    }
+  });
+
+  async function onResponseDone(response) {
+    state.responseActive = false;
+    const toolCalls = (response.output || []).filter(
+      (item) => item.type === "function_call" && item.status !== "incomplete"
+    );
+    if (toolCalls.length > 0) {
+      for (const toolCall of toolCalls) {
+        let output;
+        try {
+          output = await executeTool(toolCall);
+        } catch (error) {
+          console.error("Agent tool failed:", error.message);
+          output = { error: "The requested action could not be completed." };
         }
-      });
-      sendJson(realtime, { type: "response.create" });
+        sendJson(realtime, {
+          type: "conversation.item.create",
+          item: {
+            type: "function_call_output",
+            call_id: toolCall.call_id,
+            output: JSON.stringify(output)
+          }
+        });
+      }
+      requestResponse();
       return;
     }
-    if (event.type === "response.done" && state.handoffRequested) {
+    if (state.responseQueued) {
+      state.responseQueued = false;
+      requestResponse();
+      return;
+    }
+    if (state.handoffRequested && response.status !== "cancelled" && !state.markTimer) {
+      // Exotel echoes the mark once the caller has heard the transfer message.
       audioSender.flush();
       sendJson(exotel, {
         event: "mark",
@@ -334,17 +407,19 @@ function startSession(exotel, requestUrl) {
       });
       state.markTimer = setTimeout(() => {
         if (exotel.readyState === WebSocket.OPEN) exotel.close(1000, "handoff");
-      }, 5000);
+      }, 15000);
     }
-  });
+  }
 
   realtime.on("error", (error) => {
     console.error("OpenAI Realtime connection failed:", error.message);
-    if (exotel.readyState === WebSocket.OPEN) exotel.close(1011, "voice service unavailable");
+    failCall(1011, "voice service unavailable");
   });
 
   realtime.on("close", () => {
     state.realtimeReady = false;
+    // Without the model the caller would only hear silence.
+    if (exotel.readyState === WebSocket.OPEN) failCall(1011, "voice service disconnected");
   });
 
   exotel.on("message", async (raw) => {
@@ -358,18 +433,18 @@ function startSession(exotel, requestUrl) {
     }
     try {
       if (event.event === "start") {
-        await onCallStart(event);
+        state.startPromise = onCallStart(event);
+        await state.startPromise;
         return;
       }
       if (event.event === "media" && typeof event.media?.payload === "string") {
         const payload = { type: "input_audio_buffer.append", audio: event.media.payload };
         if (state.realtimeReady) {
           sendJson(realtime, payload);
-        } else if (state.pendingAudio.length < 50) {
-          state.pendingAudio.push(payload);
         } else {
-          console.error("Voice model startup exceeded the audio buffer limit.");
-          exotel.close(1013, "voice model startup timeout");
+          // Keep only the latest audio; the connection timeout handles a model that never starts.
+          state.pendingAudio.push(payload);
+          if (state.pendingAudio.length > 50) state.pendingAudio.shift();
         }
         return;
       }
@@ -382,7 +457,7 @@ function startSession(exotel, requestUrl) {
             content: [{ type: "input_text", text: `Caller pressed ${event.dtmf.digit}.` }]
           }
         });
-        sendJson(realtime, { type: "response.create" });
+        requestResponse();
         return;
       }
       if (event.event === "mark" && event.mark?.name === "handoff-ready" && state.handoffRequested) {
@@ -396,14 +471,14 @@ function startSession(exotel, requestUrl) {
       }
     } catch (error) {
       console.error("Exotel call event failed:", error.message);
-      if (exotel.readyState === WebSocket.OPEN) exotel.close(1011, "call processing failed");
+      failCall(1011, "call processing failed");
     }
   });
 
   exotel.on("close", async () => {
     clearTimeout(state.markTimer);
-    if (realtime.readyState === WebSocket.OPEN) realtime.close(1000, "Exotel stream closed");
-    await finish("COMPLETED");
+    realtime.close();
+    await finish(state.failed ? "FAILED" : "COMPLETED");
   });
 
   exotel.on("error", (error) => {
@@ -420,14 +495,18 @@ exotelServer.on("connection", (exotel, _req, requestUrl) => {
   startSession(exotel, requestUrl);
 });
 
-server.listen(port, "0.0.0.0", () => {
-  console.log(`Voice gateway listening on port ${port}`);
-});
+if (require.main === module) {
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`Voice gateway listening on port ${port}`);
+  });
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
 
-async function shutdown() {
+function shutdown() {
   exotelServer.close();
+  for (const client of exotelServer.clients) client.close(1001, "gateway shutting down");
   server.close();
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+module.exports = { server, shutdown };
