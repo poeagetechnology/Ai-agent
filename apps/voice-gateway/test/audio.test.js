@@ -12,9 +12,8 @@ test("audio sender emits aligned 24 kHz chunks and pads the final chunk", () => 
   assert.equal(messages.length, 3);
   for (const message of messages) {
     const bytes = Buffer.from(message.media.payload, "base64");
-    assert.ok(bytes.length >= 3200);
-    assert.equal(bytes.length % 320, 0);
-    assert.equal(bytes.length % 2, 0);
+    assert.ok(bytes.length > 0);
+    assert.equal(bytes.length % 960, 0);
   }
 });
 

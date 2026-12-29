@@ -4,6 +4,13 @@ function isIndianPhone(value) {
   return typeof value === "string" && PHONE_PATTERN.test(value);
 }
 
+// Telephony providers send Indian numbers as +91..., 91..., 0... or bare 10 digits.
+function toIndianE164(value) {
+  if (typeof value !== "string") return null;
+  const match = value.replace(/[\s-]/g, "").match(/^(?:\+?91|0)?([6-9]\d{9})$/);
+  return match ? `+91${match[1]}` : null;
+}
+
 function normalizeOptionalText(value, maxLength = 500) {
   if (value === undefined || value === null || value === "") {
     return null;
@@ -18,4 +25,4 @@ function normalizeOptionalText(value, maxLength = 500) {
   return normalized || null;
 }
 
-module.exports = { isIndianPhone, normalizeOptionalText };
+module.exports = { isIndianPhone, toIndianE164, normalizeOptionalText };

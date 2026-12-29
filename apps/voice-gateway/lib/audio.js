@@ -1,7 +1,7 @@
 const EXOTEL_RATE = 24000;
 const EXOTEL_CHUNK_BYTES = 4800;
-const EXOTEL_MIN_CHUNK_BYTES = 3200;
-const EXOTEL_ALIGNMENT_BYTES = 320;
+// One 20 ms frame of 16-bit mono PCM at 24 kHz.
+const EXOTEL_FRAME_BYTES = 960;
 
 function createExotelAudioSender(send) {
   let pending = Buffer.alloc(0);
@@ -27,10 +27,7 @@ function createExotelAudioSender(send) {
     },
     flush() {
       if (pending.length === 0) return;
-      const targetLength = Math.max(
-        EXOTEL_MIN_CHUNK_BYTES,
-        Math.ceil(pending.length / EXOTEL_ALIGNMENT_BYTES) * EXOTEL_ALIGNMENT_BYTES
-      );
+      const targetLength = Math.ceil(pending.length / EXOTEL_FRAME_BYTES) * EXOTEL_FRAME_BYTES;
       const finalChunk = Buffer.alloc(targetLength);
       pending.copy(finalChunk);
       emit(finalChunk);

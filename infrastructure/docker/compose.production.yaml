@@ -1,0 +1,80 @@
+# Runs the whole phone agent on one server with automatic HTTPS. See docs/deployment/README.md.
+name: poeage-voice
+
+x-app: &app
+  env_file: ../../.env
+  restart: unless-stopped
+
+x-database-url: &database-url
+  DATABASE_URL: postgresql://${POSTGRES_USER:-poeage}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/poeage?schema=public
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: poeage
+      POSTGRES_USER: ${POSTGRES_USER:-poeage}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-poeage} -d poeage"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      target: migrate
+    environment: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      target: api
+    environment:
+      <<: *database-url
+      API_PORT: 3001
+      API_PUBLIC_URL: https://${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN in .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  voice-gateway:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      target: voice-gateway
+    environment:
+      API_INTERNAL_URL: http://api:3001
+      VOICE_GATEWAY_PORT: 3002
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      - api
+      - voice-gateway
+
+volumes:
+  postgres:
+  caddy:

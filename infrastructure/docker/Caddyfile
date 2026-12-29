@@ -1,0 +1,6 @@
+{$PUBLIC_DOMAIN} {
+	# Gateway-to-API routes stay on the private network.
+	respond /internal/* 404
+	reverse_proxy /media voice-gateway:3002
+	reverse_proxy api:3001
+}
