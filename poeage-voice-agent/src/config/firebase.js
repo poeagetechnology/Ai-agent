@@ -14,14 +14,29 @@ const env = import.meta.env;
 
 export const useEmulators = env.VITE_USE_EMULATORS === 'true';
 
-const firebaseConfig = {
+// Poeage's Firebase web app. These are public identifiers, not secrets: access is controlled by the security rules.
+const DEFAULT_CONFIG = {
+  apiKey: 'AIzaSyBThCkC_WAt48dcctjfHjAvmnHJyOSgOMI',
+  authDomain: 'poeage-ai-agent.firebaseapp.com',
+  projectId: 'poeage-ai-agent',
+  storageBucket: 'poeage-ai-agent.firebasestorage.app',
+  messagingSenderId: '411812441947',
+  appId: '1:411812441947:web:37981ee5fe41e6c0f5b47e',
+  measurementId: 'G-BTKC4QSZPG',
+};
+
+const envConfig = {
   apiKey: env.VITE_FIREBASE_API_KEY,
   authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
   projectId: env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   appId: env.VITE_FIREBASE_APP_ID,
+  measurementId: env.VITE_FIREBASE_MEASUREMENT_ID,
 };
+
+// Any VITE_FIREBASE_* value replaces the whole default, so two projects are never mixed.
+export const firebaseConfig = Object.values(envConfig).some(Boolean) ? envConfig : DEFAULT_CONFIG;
 
 const REQUIRED = ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'appId'];
 export const missingConfig = REQUIRED.filter((key) => !firebaseConfig[key]);
@@ -60,4 +75,16 @@ export function getFirebase() {
 
   services = { app, auth, db: firestore, functions, storage };
   return services;
+}
+
+/** Starts Google Analytics on production builds only. Never throws: analytics must not break the app. */
+export async function startAnalytics() {
+  if (!env.PROD || useEmulators || !isConfigured || !firebaseConfig.measurementId) return null;
+  try {
+    const { getAnalytics, isSupported } = await import('firebase/analytics');
+    return (await isSupported()) ? getAnalytics(getFirebase().app) : null;
+  } catch (error) {
+    console.warn('Analytics is unavailable', error);
+    return null;
+  }
 }
